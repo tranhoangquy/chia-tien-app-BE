@@ -1,0 +1,1332 @@
+openapi: 3.1.0
+info:
+  title: Tripi self-hosted API
+  version: 0.4.0-local-test
+  description: >-
+    N-03 implements local/test business routes and committed group-change SSE.
+    Password reset and registration verification use an injected local/test mailbox.
+    No Flutter cutover or production deployment.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local/test API; no production deployment or Flutter cutover.
+security:
+  - sessionBearer: []
+tags:
+  - name: Auth
+  - name: Profile
+  - name: Groups
+  - name: Members
+  - name: Expenses
+  - name: Settlements
+  - name: Invites
+  - name: Home
+  - name: Events
+paths:
+  /health/live:
+    get:
+      operationId: live
+      security: []
+      responses:
+        '200':
+          description: Process is alive; does not check PostgreSQL.
+  /health/ready:
+    get:
+      operationId: ready
+      security: []
+      responses:
+        '200':
+          description: PostgreSQL reachable and schema version supported.
+        '503':
+          description: Service not ready.
+  /health/metrics:
+    get:
+      operationId: localOperationalMetrics
+      security: []
+      description: Local/test-only aggregate counters; do not expose through a public reverse proxy.
+      responses:
+        '200':
+          description: Process, connection-pool and SSE counters without user identifiers.
+  /v1/auth/guest:
+    post:
+      tags: [Auth]
+      operationId: createGuest
+      security: []
+      description: Create a new guest UID/session; never accept a caller-supplied UID.
+      responses:
+        '201':
+          description: Guest account and session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerGuest
+      description: >-
+        Begin email/password registration for the current Guest UID. The Guest
+        session remains active. A hashed 15-minute verification token and mail
+        outbox intent are committed together. Responses do not disclose whether
+        the normalized email is already claimed. The 60-second cooldown and
+        five/email, 20/IP per 15-minute limits apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '202':
+          description: Generic accepted result; account is not registered yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                additionalProperties: false
+                properties:
+                  status: {type: string, enum: [accepted]}
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/auth/register/complete:
+    post:
+      tags: [Auth]
+      operationId: completeGuestRegistration
+      description: >-
+        Consume the one-time email token and activate password login while
+        preserving the Guest UID and group data. Revoke old Guest sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: {type: string}
+      responses:
+        '200':
+          description: Same UID, now verified and registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/google/challenge:
+    post:
+      tags: [Auth]
+      operationId: createGoogleOidcChallenge
+      description: >-
+        Local/test OIDC state and nonce bound to the current Guest or registered
+        session. The configured server must provide a trusted JWKS snapshot;
+        otherwise this endpoint fails closed. State and nonce expire in five minutes.
+      responses:
+        '200':
+          description: One-time state and nonce; Cache-Control no-store.
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/auth/google/transfer/challenge:
+    post:
+      tags: [Auth]
+      operationId: createGoogleTransferChallenge
+      description: Guest-session and transfer-key-bound five-minute OIDC state/nonce; hash-only PostgreSQL storage.
+      responses:
+        '200': {description: One-time state and nonce; no-store.}
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /v1/auth/google/transfer:
+    post:
+      tags: [Auth]
+      operationId: transferGuestToVerifiedGoogleAccount
+      description: >-
+        Validates signed Google subject and the Guest-session/intent challenge,
+        then invokes the shared trusted transfer transaction. Overlap aborts all
+        business mutation and preserves the Guest session.
+      responses:
+        '200': {description: Completed transfer and target session.}
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/auth/google/transfer/recover/challenge:
+    post:
+      tags: [Auth]
+      operationId: createGoogleTransferRecoveryChallenge
+      description: >-
+        Requires the completed transfer's source UID and recovery key. Issues a
+        fresh five-minute Google challenge bound to its server-recorded target.
+      responses:
+        '200': {description: Fresh state and nonce; no-store.}
+        '404': {description: Completed transfer/key pair not found.}
+  /v1/auth/google/transfer/recover:
+    post:
+      tags: [Auth]
+      operationId: recoverGoogleTransferSession
+      description: >-
+        Validates a fresh signed Google subject against the completed transfer's
+        target and recovery key; calls the shared recovery function without
+        repeating business mutation.
+      responses:
+        '200': {description: Target session after verified recovery.}
+        '401': {description: Invalid, expired or replayed proof.}
+  /v1/auth/google/complete:
+    post:
+      tags: [Auth]
+      operationId: completeGoogleLogin
+      description: >-
+        Complete signed Google OIDC login from a Guest session without business
+        data. A mapped Google subject selects its account. An unmapped subject
+        creates an account only when its verified email is unclaimed. Guest data
+        requires trusted transfer and cannot use this ordinary-login endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idToken, state, nonce]
+              properties:
+                idToken: {type: string}
+                state: {type: string}
+                nonce: {type: string}
+      responses:
+        '200':
+          description: Registered account and new session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/auth/google/link/complete:
+    post:
+      tags: [Auth]
+      operationId: linkGoogleToAuthenticatedAccount
+      description: >-
+        Requires a registered Tripi session and a matching one-time OIDC
+        challenge. Never links by email alone or steals an existing Google subject.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idToken, state, nonce]
+              properties:
+                idToken: {type: string}
+                state: {type: string}
+                nonce: {type: string}
+      responses:
+        '200':
+          description: Google subject linked to the authenticated Tripi UID.
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginExisting
+      description: >-
+        Local existing-account login from the current guest session. Verify
+        credentials first. A guest with business data needs separately verified
+        trusted transfer before switching session; until available return
+        guest-transfer-unavailable and preserve guest session/data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated account/session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshSession
+      security: []
+      description: One-time refresh token rotation; reused/revoked token fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+              additionalProperties: false
+      responses:
+        '200':
+          description: Rotated session tokens.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTokens'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/auth/password-reset/request:
+    post:
+      tags: [Auth]
+      operationId: requestActivePasswordReset
+      security: []
+      description: >-
+        Local/test only until a mail provider is approved. For an active
+        password account, commits a hashed reset token and outbox intent.
+        Unknown email receives the same 202 response. Limits are five requests
+        per normalized address and 20 per IP per 15
+        minutes, and the 60-second address cooldown. Token TTL is 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: { type: string }
+      responses:
+        '202':
+          description: Generic accepted result; no account enumeration.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/auth/password-reset/complete:
+    post:
+      tags: [Auth]
+      operationId: completeActivePasswordReset
+      security: []
+      description: >-
+        Consumes one unexpired token, replaces the Argon2id password hash,
+        invalidates other reset tokens and revokes all account sessions in one
+        transaction. Does not create a new login session; sign in again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                newPassword: { type: string }
+      responses:
+        '204':
+          description: Password updated and all previous sessions revoked.
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/transfer:
+    post:
+      tags: [Auth]
+      operationId: transferGuestToExisting
+      description: >-
+        A live Guest bearer and a verified registered-account password are
+        required in the same request. All overlap is checked before one atomic
+        transaction moves membership, Member account links and ownership.
+        The random transferKey must be retained by the client for recovery.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, transferKey]
+              additionalProperties: false
+              properties:
+                email: { type: string }
+                password: { type: string }
+                transferKey: { type: string, minLength: 40 }
+      responses:
+        '200':
+          description: Atomic transfer committed; Guest sessions revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/transfer/recover:
+    post:
+      tags: [Auth]
+      operationId: recoverCompletedTransfer
+      security: []
+      description: >-
+        After a lost response, verify target credentials plus the original
+        client-held transferKey. This never replays business mutations.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, sourceUid, transferKey]
+              additionalProperties: false
+              properties:
+                email: { type: string }
+                password: { type: string }
+                sourceUid: { type: string }
+                transferKey: { type: string, minLength: 40 }
+      responses:
+        '200':
+          description: Existing committed result and a fresh target session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No matching completed transfer.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      description: Revoke current session and close its event stream.
+      responses:
+        '204':
+          description: Current session revoked.
+  /v1/auth/password:
+    put:
+      tags: [Auth]
+      operationId: changePassword
+      description: Current password reauthentication required; password provider only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                newPassword:
+                  type: string
+              additionalProperties: false
+      responses:
+        '204':
+          description: Password changed; other sessions revoked by policy.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/me:
+    get:
+      tags: [Profile]
+      operationId: getMe
+      responses:
+        '200':
+          description: Account profile and session identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Profile]
+      operationId: updateProfile
+      description: Does not rename any group Member.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [myName]
+              properties:
+                myName:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: Updated account profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/home:
+    get:
+      tags: [Home]
+      operationId: getHome
+      description: >-
+        Aggregate all groups with valid membership. pendingTotalVnd is all
+        pending transfers between all members of those groups, not the
+        caller's personal debt. myPendingTotalVnd and myPendingCount include
+        only pending transfers where the caller's membership.memberId is the
+        payer. Each listed group includes both group-wide and caller-specific
+        pending totals, plus total expense and active Member count.
+      responses:
+        '200':
+          description: Cross-group overview.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Home'
+  /v1/groups:
+    get:
+      tags: [Groups]
+      operationId: listMyGroups
+      description: List only groups where the authenticated account has access.
+      responses:
+        '200':
+          description: Visible groups only.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Group'
+    post:
+      tags: [Groups]
+      operationId: createGroup
+      description: Atomically create group, creator Member/membership and guest slot.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupRequest'
+      responses:
+        '201':
+          description: Group and linked creator identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupSnapshot'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /v1/groups/{groupId}:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Groups]
+      operationId: getGroupSnapshot
+      responses:
+        '200':
+          description: Consistent group accounting snapshot and revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupSnapshot'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      tags: [Groups]
+      operationId: updateGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: {type: string, minLength: 1}
+                icon: {type: string}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Updated group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+    delete:
+      tags: [Groups]
+      operationId: deleteGroup
+      description: Creator only; deletes group data including PAID history by explicit group deletion.
+      responses:
+        '204':
+          description: Entire group deleted.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /v1/groups/{groupId}/leave:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Groups]
+      operationId: leaveGroup
+      description: Non-creator removes own access; Member/history remains.
+      responses:
+        '204':
+          description: Membership removed.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /v1/groups/{groupId}/members:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Members]
+      operationId: listMembers
+      responses:
+        '200':
+          description: Active Members only.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Member'
+    post:
+      tags: [Members]
+      operationId: createManualMember
+      description: Creates unlinked Member; caller cannot assign userId.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1}
+              additionalProperties: false
+      responses:
+        '201':
+          description: New unlinked Member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+  /v1/groups/{groupId}/members/{memberId}:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/MemberId'
+    patch:
+      tags: [Members]
+      operationId: renameMember
+      description: Group-specific name only; preserves ID/account link/profile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Renamed Member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+    delete:
+      tags: [Members]
+      operationId: deleteMember
+      description: >-
+        Reject payer/last member; atomically clear linked membership.memberId,
+        redistribute affected expenses, preserve PAID identity/history,
+        refresh PENDING and emit revision event.
+      responses:
+        '204':
+          description: Active Member removed; group access retained.
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /v1/groups/{groupId}/identity/claim:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Members]
+      operationId: claimExistingMember
+      description: Explicit selection only, never name match; transaction checks both links.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memberId]
+              properties:
+                memberId: {type: string}
+              additionalProperties: false
+      responses:
+        '200':
+          description: Stable Member ID now linked to caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /v1/groups/{groupId}/identity/new:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Members]
+      operationId: createMyMemberIdentity
+      description: Idempotent deterministic account-linked Member; name starts from profile.
+      responses:
+        '200':
+          description: Existing or new linked Member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+  /v1/groups/{groupId}/expenses:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Expenses]
+      operationId: listExpenses
+      responses:
+        '200':
+          description: Expenses, including persisted participant order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Expense'
+    post:
+      tags: [Expenses]
+      operationId: createExpense
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatchRevision'
+      description: Server computes final owed shares and PENDING in one transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpenseInput'
+      responses:
+        '201':
+          description: Saved expense and new revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountingMutation'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+  /v1/groups/{groupId}/balances:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Settlements]
+      operationId: listExpenseBalances
+      description: Expense-derived Member balances before directional PAID application.
+      responses:
+        '200':
+          description: Current expense balances.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Balance'}
+  /v1/groups/{groupId}/expenses/{expenseId}:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/ExpenseId'
+    patch:
+      tags: [Expenses]
+      operationId: updateExpense
+      parameters:
+        - $ref: '#/components/parameters/IfMatchRevision'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpenseInput'
+      responses:
+        '200':
+          description: Updated expense and PENDING snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountingMutation'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+    delete:
+      tags: [Expenses]
+      operationId: deleteExpense
+      parameters:
+        - $ref: '#/components/parameters/IfMatchRevision'
+      responses:
+        '200':
+          description: New PENDING snapshot; PAID history preserved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountingMutation'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+  /v1/groups/{groupId}/settlements:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Settlements]
+      operationId: listSettlements
+      responses:
+        '200':
+          description: Both current PENDING and immutable PAID history.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Settlement'
+  /v1/groups/{groupId}/settlements/{settlementId}/mark-paid:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/SettlementId'
+    post:
+      tags: [Settlements]
+      operationId: markSettlementPaid
+      description: Idempotent; first committed paidAt is retained.
+      responses:
+        '200':
+          description: PAID settlement, whether first or repeated request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settlement'
+  /v1/groups/{groupId}/invites:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Invites]
+      operationId: getActiveGroupInvite
+      description: Read the current unexpired invite for an authorized group member without rotating it.
+      responses:
+        '200':
+          description: Current invite token and preview.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invite'
+        '404':
+          description: No active invite exists.
+    post:
+      tags: [Invites]
+      operationId: createOrRegenerateInvite
+      description: Revoke previous token and mint 8-char token valid for exactly 24h.
+      responses:
+        '201':
+          description: New invite token and preview.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invite'
+    delete:
+      tags: [Invites]
+      operationId: revokeInvite
+      responses:
+        '204':
+          description: Current invite revoked.
+  /v1/invites/{token}:
+    parameters:
+      - $ref: '#/components/parameters/InviteToken'
+    get:
+      tags: [Invites]
+      operationId: previewInvite
+      security: []
+      description: Token only permits this limited preview, not group data access.
+      responses:
+        '200':
+          description: Safe preview snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitePreview'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/invites/{token}/join:
+    parameters:
+      - $ref: '#/components/parameters/InviteToken'
+    post:
+      tags: [Invites]
+      operationId: joinByInvite
+      description: >-
+        Revalidates expiry/revoke; grants caller membership then resolves
+        identity or returns eligible unlinked Members for explicit choice.
+      responses:
+        '200':
+          description: Access granted; identity may remain unresolved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinResult'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/events:
+    get:
+      tags: [Events]
+      operationId: streamGroupRevisions
+      x-implementation-status: implemented-local-test
+      description: >-
+        SSE with eventId/groupId/revision/kind only. No initial replay without
+        Last-Event-ID; reconnect with the last received ID for bounded replay.
+        Invalid/future cursor is 422; cursor older than the retention watermark
+        is 410 and requires a fresh canonical group/home snapshot. Session and
+        group membership are revalidated during the connection. Reconnect or a
+        sequence gap should always refresh canonical data via normal API.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: text/event-stream; committed group revision events only.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+components:
+  securitySchemes:
+    sessionBearer:
+      type: http
+      scheme: bearer
+      description: Opaque access token; never a caller-supplied UID.
+  parameters:
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    MemberId:
+      name: memberId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    ExpenseId:
+      name: expenseId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    SettlementId:
+      name: settlementId
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+    InviteToken:
+      name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9A-HJKMNP-TV-Z]{8}$'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 128}
+    IfMatchRevision:
+      name: If-Match
+      in: header
+      required: true
+      description: Group accountingRevision as decimal integer.
+      schema: {type: string, pattern: '^[0-9]+$'}
+  responses:
+    Unauthorized:
+      description: Missing/invalid/revoked session or wrong password.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    Forbidden:
+      description: Caller lacks group access or creator permission.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    Conflict:
+      description: Business conflict, quota, identity or revision conflict.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    PreconditionRequired:
+      description: Financial mutation requires If-Match accountingRevision.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    Gone:
+      description: Invite expired or revoked.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    InvalidInput:
+      description: Invalid input or event cursor.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    RateLimited:
+      description: Sensitive endpoint rate limit.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+    Unavailable:
+      description: Backend capability or database temporarily unavailable.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApiError'}
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        requestId: {type: string}
+      additionalProperties: false
+    Account:
+      type: object
+      required: [uid, kind]
+      properties:
+        uid: {type: string}
+        kind: {type: string, enum: [guest, registered]}
+        email: {type: [string, 'null']}
+        myName: {type: [string, 'null']}
+      additionalProperties: false
+    SessionTokens:
+      type: object
+      required: [accessToken, refreshToken, expiresAt]
+      properties:
+        accessToken: {type: string}
+        refreshToken: {type: string}
+        expiresAt: {type: string, format: date-time}
+      additionalProperties: false
+    AuthResult:
+      type: object
+      required: [account, session]
+      properties:
+        account: {$ref: '#/components/schemas/Account'}
+        session: {$ref: '#/components/schemas/SessionTokens'}
+      additionalProperties: false
+    TransferResult:
+      type: object
+      required: [account, session, transferredGroupCount]
+      properties:
+        account: {$ref: '#/components/schemas/Account'}
+        session: {$ref: '#/components/schemas/SessionTokens'}
+        transferredGroupCount: {type: integer, minimum: 0}
+      additionalProperties: false
+    RegisterRequest:
+      type: object
+      required: [email, password, myName]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string}
+        myName: {type: string, minLength: 1}
+      additionalProperties: false
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string}
+      additionalProperties: false
+    Group:
+      type: object
+      required: [id, name, icon, createdAt, createdByUid, accountingRevision]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        icon: {type: string}
+        createdAt: {type: string, format: date-time}
+        createdByUid: {type: string}
+        accountingRevision: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        guestQuotaSlot: {type: [string, 'null'], enum: ['0', '1', '2', null]}
+        totalExpenseVnd: {$ref: '#/components/schemas/Vnd'}
+        pendingTotalVnd: {$ref: '#/components/schemas/Vnd'}
+      additionalProperties: false
+    HomeGroup:
+      type: object
+      required: [id, name, icon, createdAt, createdByUid, accountingRevision, totalExpenseVnd, pendingTotalVnd, myPendingTotalVnd, memberCount, lastExpenseTitle]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        icon: {type: string}
+        createdAt: {type: string, format: date-time}
+        createdByUid: {type: string}
+        accountingRevision: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        guestQuotaSlot: {type: [string, 'null'], enum: ['0', '1', '2', null]}
+        totalExpenseVnd: {$ref: '#/components/schemas/Vnd'}
+        pendingTotalVnd: {$ref: '#/components/schemas/Vnd'}
+        myPendingTotalVnd: {$ref: '#/components/schemas/Vnd'}
+        memberCount: {type: integer, minimum: 0}
+        lastExpenseTitle: {type: [string, 'null']}
+      additionalProperties: false
+    CreateGroupRequest:
+      type: object
+      required: [name, icon, firstMemberName]
+      properties:
+        name: {type: string, minLength: 1}
+        icon: {type: string}
+        firstMemberName: {type: string, minLength: 1}
+      additionalProperties: false
+    Membership:
+      type: object
+      required: [groupId, source, memberId]
+      properties:
+        groupId: {type: string}
+        source: {type: string, enum: [creator, invite, legacy]}
+        memberId: {type: [string, 'null']}
+      additionalProperties: false
+    Member:
+      type: object
+      required: [id, groupId, name, userId]
+      properties:
+        id: {type: string}
+        groupId: {type: string}
+        name: {type: string}
+        userId: {type: [string, 'null']}
+        hasGroupAccess:
+          type: [boolean, 'null']
+          description: >-
+            Present on loaded group members. Null is a manual accounting Member;
+            false means a linked account has left the group while its stable
+            accounting identity and history remain.
+      additionalProperties: false
+    ExpenseParticipant:
+      type: object
+      required: [memberId, included, finalOwedAmount]
+      properties:
+        memberId: {type: string}
+        included: {type: boolean}
+        finalOwedAmount: {$ref: '#/components/schemas/Vnd'}
+      additionalProperties: false
+    ExpenseInput:
+      type: object
+      required: [title, amount, paidByMemberId, participants]
+      description: No finalOwedAmount accepted; server computes it in participant order.
+      properties:
+        title: {type: string, minLength: 1}
+        note: {type: [string, 'null']}
+        amount: {$ref: '#/components/schemas/PositiveVnd'}
+        paidByMemberId: {type: string}
+        participants:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [memberId, included]
+            properties:
+              memberId: {type: string}
+              included: {type: boolean}
+            additionalProperties: false
+      additionalProperties: false
+    Expense:
+      type: object
+      required: [id, groupId, title, amount, paidByMemberId, createdAt, updatedAt, participants]
+      properties:
+        id: {type: string}
+        groupId: {type: string}
+        title: {type: string}
+        note: {type: [string, 'null']}
+        amount: {$ref: '#/components/schemas/PositiveVnd'}
+        paidByMemberId: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        participants:
+          type: array
+          items: {$ref: '#/components/schemas/ExpenseParticipant'}
+      additionalProperties: false
+    Settlement:
+      type: object
+      required: [id, groupId, fromMemberId, toMemberId, amount, status, createdAt, paidAt]
+      properties:
+        id: {type: string}
+        groupId: {type: string}
+        fromMemberId: {type: string}
+        toMemberId: {type: string}
+        amount: {$ref: '#/components/schemas/PositiveVnd'}
+        status: {type: string, enum: [pending, paid]}
+        createdAt: {type: string, format: date-time}
+        paidAt: {type: [string, 'null'], format: date-time}
+        fromMemberName: {type: [string, 'null']}
+        toMemberName: {type: [string, 'null']}
+      additionalProperties: false
+    Balance:
+      type: object
+      required: [memberId, totalPaid, totalOwed, netBalance]
+      properties:
+        memberId: {type: string}
+        totalPaid: {$ref: '#/components/schemas/Vnd'}
+        totalOwed: {$ref: '#/components/schemas/Vnd'}
+        netBalance:
+          type: string
+          pattern: '^-?(0|[1-9][0-9]*)$'
+          description: Signed expense-derived net balance in integer VND.
+      additionalProperties: false
+    GroupSnapshot:
+      type: object
+      required: [group, membership, members, expenses, settlements]
+      properties:
+        group: {$ref: '#/components/schemas/Group'}
+        membership: {$ref: '#/components/schemas/Membership'}
+        members:
+          type: array
+          items: {$ref: '#/components/schemas/Member'}
+        expenses:
+          type: array
+          items: {$ref: '#/components/schemas/Expense'}
+        settlements:
+          type: array
+          items: {$ref: '#/components/schemas/Settlement'}
+      additionalProperties: false
+    AccountingMutation:
+      type: object
+      required: [accountingRevision, settlements]
+      properties:
+        expense: {$ref: '#/components/schemas/Expense'}
+        accountingRevision: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        settlements:
+          type: array
+          items: {$ref: '#/components/schemas/Settlement'}
+      additionalProperties: false
+    InvitePreview:
+      type: object
+      required: [groupName, groupIcon, memberCount, totalSpent, expiresAt]
+      properties:
+        groupName: {type: string}
+        groupIcon: {type: string}
+        memberCount: {type: integer, minimum: 0}
+        totalSpent: {$ref: '#/components/schemas/Vnd'}
+        expiresAt: {type: string, format: date-time}
+      additionalProperties: false
+    Invite:
+      type: object
+      required: [token, link, groupName, groupIcon, memberCount, totalSpent, expiresAt]
+      properties:
+        token: {type: string, pattern: '^[0-9A-HJKMNP-TV-Z]{8}$'}
+        link: {type: string, example: 'splitvibe://join?token=ABCDEFGH'}
+        groupName: {type: string}
+        groupIcon: {type: string}
+        memberCount: {type: integer, minimum: 0}
+        totalSpent: {$ref: '#/components/schemas/Vnd'}
+        expiresAt: {type: string, format: date-time}
+      additionalProperties: false
+    JoinResult:
+      type: object
+      required: [groupId, identityStatus, eligibleMembers]
+      properties:
+        groupId: {type: string}
+        identityStatus: {type: string, enum: [resolved, selection_required]}
+        eligibleMembers:
+          type: array
+          items: {$ref: '#/components/schemas/Member'}
+      additionalProperties: false
+    Home:
+      type: object
+      required: [totalExpenseVnd, expenseCount, pendingTotalVnd, pendingCount, myPendingTotalVnd, myPendingCount, groups, recentActivities, biggestExpense, topSpender]
+      properties:
+        totalExpenseVnd: {$ref: '#/components/schemas/Vnd'}
+        expenseCount: {type: integer, minimum: 0}
+        pendingTotalVnd: {$ref: '#/components/schemas/Vnd'}
+        pendingCount: {type: integer, minimum: 0}
+        myPendingTotalVnd: {$ref: '#/components/schemas/Vnd'}
+        myPendingCount: {type: integer, minimum: 0}
+        groups:
+          type: array
+          items: {$ref: '#/components/schemas/HomeGroup'}
+        recentActivities:
+          type: array
+          items: {$ref: '#/components/schemas/HomeActivity'}
+        biggestExpense:
+          oneOf:
+            - {$ref: '#/components/schemas/HomeExpenseRecord'}
+            - {type: 'null'}
+        topSpender:
+          oneOf:
+            - {$ref: '#/components/schemas/HomeSpenderRecord'}
+            - {type: 'null'}
+      additionalProperties: false
+    HomeActivity:
+      type: object
+      required: [kind, groupName, actorName, title, amountVnd, occurredAt]
+      properties:
+        kind: {type: string, enum: [expense, paid]}
+        groupName: {type: string}
+        actorName: {type: string}
+        title: {type: [string, 'null']}
+        amountVnd: {$ref: '#/components/schemas/Vnd'}
+        occurredAt: {type: string, format: date-time}
+      additionalProperties: false
+    HomeExpenseRecord:
+      type: object
+      required: [title, groupName, amountVnd]
+      properties:
+        title: {type: string}
+        groupName: {type: string}
+        amountVnd: {$ref: '#/components/schemas/Vnd'}
+      additionalProperties: false
+    HomeSpenderRecord:
+      type: object
+      required: [memberName, groupName, amountVnd]
+      properties:
+        memberName: {type: string}
+        groupName: {type: string}
+        amountVnd: {$ref: '#/components/schemas/Vnd'}
+      additionalProperties: false
+    Vnd:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)$'
+      description: Decimal integer VND; server enforces PostgreSQL BIGINT range.
+      examples: ['9007199254740993']
+    PositiveVnd:
+      type: string
+      pattern: '^[1-9][0-9]*$'
+      description: Positive decimal integer VND; maximum 9223372036854775807.

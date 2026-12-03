@@ -1,0 +1,20 @@
+name: tripi-checkpoint-b-test
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: tripi_test_admin
+      POSTGRES_DB: tripi_test_checkpoint_b
+      POSTGRES_PASSWORD: ${TRIPI_TEST_DB_PASSWORD:?Set an ephemeral test password}
+    ports:
+      - "127.0.0.1:55439:5432"
+    volumes:
+      - ../:/workspace:ro
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tripi_test_admin -d tripi_test_checkpoint_b"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+volumes:
+  pgdata:

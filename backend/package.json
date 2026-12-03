@@ -1,0 +1,27 @@
+{
+  "name": "tripi-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "test:unit": "npm run build && node --test dist/test/config.test.js dist/test/golden-fixtures.test.js dist/test/preserved-assets.test.js",
+    "start": "node dist/src/server.js"
+  },
+  "dependencies": {
+    "argon2": "0.45.1",
+    "fastify": "5.12.7",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/pg": "8.23.1",
+    "typescript": "7.0.2",
+    "yaml": "^2.9.1"
+  }
+}

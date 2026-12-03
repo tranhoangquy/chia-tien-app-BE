@@ -1,0 +1,65 @@
+name: tripi-n03-test
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: tripi_test_admin
+      POSTGRES_DB: tripi_test_n03_docker
+      POSTGRES_PASSWORD: ${TRIPI_TEST_DB_PASSWORD:?Set an ephemeral test admin password}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${TRIPI_LOCAL_DB_PORT:-55439}:5432"
+    networks: [test-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tripi_test_admin -d tripi_test_n03_docker"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  migrate:
+    image: postgres:18-alpine
+    depends_on:
+      db: {condition: service_healthy}
+    working_dir: /workspace
+    volumes:
+      - ./:/workspace:ro
+    environment:
+      TRIPI_ENV: test
+      TRIPI_DOCKER_TEST: "true"
+      TRIPI_PGHOST: 127.0.0.1
+      TRIPI_PGPORT: "5432"
+      TRIPI_PGUSER: tripi_test_admin
+      TRIPI_PGDATABASE: tripi_test_n03_docker
+      TRIPI_TEST_DB_PASSWORD: ${TRIPI_TEST_DB_PASSWORD:?Set an ephemeral test admin password}
+      TRIPI_TEST_APP_PASSWORD: ${TRIPI_TEST_APP_PASSWORD:?Set an ephemeral test runtime password}
+    command: ["bash", "tool/docker_test_migrate.sh"]
+    network_mode: "service:db"
+  api:
+    image: tripi-node-api:local
+    build: {context: ., dockerfile: Dockerfile}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    env_file:
+      - .env.google.local
+    environment:
+      TRIPI_ENV: test
+      TRIPI_DOCKER_TEST: "true"
+      TRIPI_HOST: 0.0.0.0
+      TRIPI_PORT: "8080"
+      TRIPI_PGHOST: db
+      TRIPI_PGPORT: "5432"
+      TRIPI_PGDATABASE: tripi_test_n03_docker
+      TRIPI_PGUSER: tripi_test_app
+      TRIPI_PGPASSWORD: ${TRIPI_TEST_APP_PASSWORD:?Set an ephemeral test runtime password}
+    ports:
+      - "127.0.0.1:${TRIPI_LOCAL_API_PORT:-18088}:8080"
+    networks: [test-internal]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+networks:
+  test-internal: {}
+volumes:
+  pgdata:

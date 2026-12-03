@@ -1,0 +1,1075 @@
+{
+  "formatVersion": 1,
+  "reference": {
+    "repository": "chia-tien-app",
+    "head": "a4f76ec",
+    "extractedAt": "2026-10-24",
+    "groupId": "group/legacy:旅行",
+    "instant": "2026-01-01T00:00:00.000Z",
+    "moneyEncoding": "base10-string; parse as bigint in TypeScript; HTTP wire format remains an N-02 review item",
+    "pendingIds": "excluded because current IdFactory uses wall clock; PAID IDs/timestamps/direction/names must remain exact",
+    "paths": [
+      "lib/core/utils/rounding.dart",
+      "lib/domain/validators/expense_validator.dart",
+      "lib/domain/services/balance_service.dart",
+      "lib/domain/services/settlement_service.dart",
+      "lib/application/use_cases/support/settlement_refresh_service.dart",
+      "lib/application/use_cases/remove_member_use_case.dart"
+    ]
+  },
+  "cases": [
+    {
+      "id": "round-100-3",
+      "operation": "splitEqual",
+      "input": {
+        "amount": "100",
+        "parts": 3
+      },
+      "expected": [
+        "33",
+        "33",
+        "34"
+      ]
+    },
+    {
+      "id": "round-remainder-last",
+      "operation": "splitEqual",
+      "input": {
+        "amount": "5",
+        "parts": 3
+      },
+      "expected": [
+        "1",
+        "1",
+        "3"
+      ]
+    },
+    {
+      "id": "round-smaller-than-count",
+      "operation": "splitEqual",
+      "input": {
+        "amount": "1",
+        "parts": 3
+      },
+      "expected": [
+        "0",
+        "0",
+        "1"
+      ]
+    },
+    {
+      "id": "round-zero-parts-legacy",
+      "operation": "splitEqual",
+      "input": {
+        "amount": "100",
+        "parts": 0
+      },
+      "expected": []
+    },
+    {
+      "id": "round-large-vnd",
+      "operation": "splitEqual",
+      "input": {
+        "amount": "999999999",
+        "parts": 3
+      },
+      "expected": [
+        "333333333",
+        "333333333",
+        "333333333"
+      ]
+    },
+    {
+      "id": "round-above-js-safe-integer",
+      "operation": "splitEqual",
+      "input": {
+        "amount": "9007199254740993",
+        "parts": 3
+      },
+      "expected": [
+        "3002399751580331",
+        "3002399751580331",
+        "3002399751580331"
+      ]
+    },
+    {
+      "id": "ordered-excluded-participant",
+      "operation": "validateExpense",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "payer": "c",
+        "amount": "101",
+        "participants": [
+          {
+            "memberId": "c",
+            "included": true
+          },
+          {
+            "memberId": "a",
+            "included": false
+          },
+          {
+            "memberId": "b",
+            "included": true
+          }
+        ]
+      },
+      "expected": [
+        "50",
+        "0",
+        "51"
+      ]
+    },
+    {
+      "id": "payer-excluded-denied",
+      "operation": "validateExpense",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "payer": "c",
+        "amount": "100",
+        "participants": [
+          {
+            "memberId": "a",
+            "included": true
+          },
+          {
+            "memberId": "c",
+            "included": false
+          }
+        ]
+      },
+      "expected": {
+        "error": "payer_not_in_split"
+      }
+    },
+    {
+      "id": "exact-sparse-not-greedy",
+      "operation": "settlement",
+      "input": {
+        "balances": [
+          [
+            "a",
+            "-8"
+          ],
+          [
+            "b",
+            "-6"
+          ],
+          [
+            "c",
+            "6"
+          ],
+          [
+            "d",
+            "4"
+          ],
+          [
+            "e",
+            "4"
+          ]
+        ]
+      },
+      "expected": [
+        [
+          "a",
+          "d",
+          "4"
+        ],
+        [
+          "a",
+          "e",
+          "4"
+        ],
+        [
+          "b",
+          "c",
+          "6"
+        ]
+      ]
+    },
+    {
+      "id": "zero-net-no-transfers",
+      "operation": "settlement",
+      "input": {
+        "balances": [
+          [
+            "a",
+            "0"
+          ],
+          [
+            "b",
+            "0"
+          ]
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "expense-balance-100",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "100",
+            "payer": "c",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "c",
+                "included": true,
+                "owed": "34"
+              }
+            ]
+          }
+        ],
+        "paid": []
+      },
+      "expected": {
+        "net": {
+          "a": "-33",
+          "b": "-33",
+          "c": "66"
+        },
+        "pending": [
+          [
+            "a",
+            "c",
+            "33"
+          ],
+          [
+            "b",
+            "c",
+            "33"
+          ]
+        ],
+        "paid": []
+      }
+    },
+    {
+      "id": "paid-edit-reverse",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "40",
+            "payer": "a",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "13"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "13"
+              },
+              {
+                "memberId": "c",
+                "included": true,
+                "owed": "14"
+              }
+            ]
+          }
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      },
+      "expected": {
+        "net": {
+          "a": "27",
+          "b": "-13",
+          "c": "-14"
+        },
+        "pending": [
+          [
+            "b",
+            "a",
+            "13"
+          ],
+          [
+            "c",
+            "a",
+            "47"
+          ]
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paid-delete-expense",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "expenses": [],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      },
+      "expected": {
+        "net": {
+          "a": "0",
+          "b": "0",
+          "c": "0"
+        },
+        "pending": [
+          [
+            "c",
+            "a",
+            "33"
+          ]
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paid-add-expense",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "100",
+            "payer": "c",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "c",
+                "included": true,
+                "owed": "34"
+              }
+            ]
+          },
+          {
+            "id": "expense-new",
+            "amount": "60",
+            "payer": "c",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "20"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "20"
+              },
+              {
+                "memberId": "c",
+                "included": true,
+                "owed": "20"
+              }
+            ]
+          }
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      },
+      "expected": {
+        "net": {
+          "a": "-53",
+          "b": "-53",
+          "c": "106"
+        },
+        "pending": [
+          [
+            "a",
+            "c",
+            "20"
+          ],
+          [
+            "b",
+            "c",
+            "53"
+          ]
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paid-reverse-million",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "2000000",
+            "payer": "b",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "1000000"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "1000000"
+              }
+            ]
+          },
+          {
+            "id": "expense-new",
+            "amount": "3000000",
+            "payer": "a",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "1500000"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "1500000"
+              }
+            ]
+          }
+        ],
+        "paid": [
+          {
+            "id": "paid-1",
+            "from": "a",
+            "to": "b",
+            "amount": "1000000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          }
+        ]
+      },
+      "expected": {
+        "net": {
+          "a": "500000",
+          "b": "-500000"
+        },
+        "pending": [
+          [
+            "b",
+            "a",
+            "1500000"
+          ]
+        ],
+        "paid": [
+          {
+            "id": "paid-1",
+            "from": "a",
+            "to": "b",
+            "amount": "1000000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          }
+        ]
+      }
+    },
+    {
+      "id": "deleted-member-paid-anchor",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          }
+        ],
+        "expenses": [],
+        "paid": [
+          {
+            "id": "paid:đ/1",
+            "from": "removed/#:đ",
+            "to": "a",
+            "amount": "70",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "Đã xóa",
+            "toName": "A cũ"
+          }
+        ]
+      },
+      "expected": {
+        "net": {
+          "a": "0",
+          "b": "0"
+        },
+        "pending": [
+          [
+            "a",
+            "removed/#:đ",
+            "70"
+          ]
+        ],
+        "paid": [
+          {
+            "id": "paid:đ/1",
+            "from": "removed/#:đ",
+            "to": "a",
+            "amount": "70",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "Đã xóa",
+            "toName": "A cũ"
+          }
+        ]
+      }
+    },
+    {
+      "id": "multiple-paid-no-inflation",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "2000000",
+            "payer": "b",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "1000000"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "1000000"
+              }
+            ]
+          }
+        ],
+        "paid": [
+          {
+            "id": "paid-300",
+            "from": "a",
+            "to": "b",
+            "amount": "300000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          },
+          {
+            "id": "paid-200",
+            "from": "a",
+            "to": "b",
+            "amount": "200000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          },
+          {
+            "id": "paid-500",
+            "from": "a",
+            "to": "b",
+            "amount": "500000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          }
+        ]
+      },
+      "expected": {
+        "net": {
+          "a": "-1000000",
+          "b": "1000000"
+        },
+        "pending": [],
+        "paid": [
+          {
+            "id": "paid-300",
+            "from": "a",
+            "to": "b",
+            "amount": "300000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          },
+          {
+            "id": "paid-200",
+            "from": "a",
+            "to": "b",
+            "amount": "200000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          },
+          {
+            "id": "paid-500",
+            "from": "a",
+            "to": "b",
+            "amount": "500000",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "B"
+          }
+        ]
+      }
+    },
+    {
+      "id": "linked-member-remove-redistribute",
+      "operation": "removeMember",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "101",
+            "payer": "c",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "c",
+                "included": true,
+                "owed": "35"
+              }
+            ]
+          }
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ],
+        "removeId": "a"
+      },
+      "expected": {
+        "memberIds": [
+          "b",
+          "c"
+        ],
+        "expenseIds": [
+          "expense/legacy:1"
+        ],
+        "participants": [
+          [
+            "b",
+            true,
+            "50"
+          ],
+          [
+            "c",
+            true,
+            "51"
+          ]
+        ],
+        "net": {
+          "b": "-50",
+          "c": "50"
+        },
+        "pending": [
+          [
+            "b",
+            "a",
+            "33"
+          ],
+          [
+            "b",
+            "c",
+            "17"
+          ]
+        ],
+        "paid": [
+          {
+            "id": "paid/legacy:1",
+            "from": "a",
+            "to": "c",
+            "amount": "33",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "paidAt": "2026-01-01T00:00:00.000Z",
+            "fromName": "A",
+            "toName": "C"
+          }
+        ]
+      }
+    },
+    {
+      "id": "remove-payer-denied",
+      "operation": "removeMember",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "userId": null
+          },
+          {
+            "id": "c",
+            "name": "C",
+            "userId": "uid-c"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "100",
+            "payer": "c",
+            "participants": [
+              {
+                "memberId": "a",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "b",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "c",
+                "included": true,
+                "owed": "34"
+              }
+            ]
+          }
+        ],
+        "paid": [],
+        "removeId": "c"
+      },
+      "expected": {
+        "error": "member_is_payer"
+      }
+    },
+    {
+      "id": "remove-last-member-denied",
+      "operation": "removeMember",
+      "input": {
+        "members": [
+          {
+            "id": "a",
+            "name": "A",
+            "userId": "uid-a"
+          }
+        ],
+        "expenses": [],
+        "paid": [],
+        "removeId": "a"
+      },
+      "expected": {
+        "error": "group_needs_member"
+      }
+    },
+    {
+      "id": "legacy-special-member-id",
+      "operation": "recompute",
+      "input": {
+        "members": [
+          {
+            "id": "member:a/1",
+            "name": "Hùng",
+            "userId": "uid:legacy/1"
+          },
+          {
+            "id": "member:b 2",
+            "name": "Hùng",
+            "userId": null
+          },
+          {
+            "id": "member:c#3",
+            "name": "Lan",
+            "userId": "uid:legacy/3"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "expense/legacy:1",
+            "amount": "101",
+            "payer": "member:c#3",
+            "participants": [
+              {
+                "memberId": "member:a/1",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "member:b 2",
+                "included": true,
+                "owed": "33"
+              },
+              {
+                "memberId": "member:c#3",
+                "included": true,
+                "owed": "35"
+              }
+            ]
+          }
+        ],
+        "paid": []
+      },
+      "expected": {
+        "net": {
+          "member:a/1": "-33",
+          "member:b 2": "-33",
+          "member:c#3": "66"
+        },
+        "pending": [
+          [
+            "member:a/1",
+            "member:c#3",
+            "33"
+          ],
+          [
+            "member:b 2",
+            "member:c#3",
+            "33"
+          ]
+        ],
+        "paid": []
+      }
+    }
+  ]
+}

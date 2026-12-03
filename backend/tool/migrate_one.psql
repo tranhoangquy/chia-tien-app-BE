@@ -1,0 +1,16 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SELECT pg_advisory_xact_lock(827734033);
+SELECT tripi_assert_migration_checksum(:version, :'checksum');
+SELECT NOT EXISTS (
+  SELECT 1 FROM schema_migrations WHERE version = :version
+) AS should_apply \gset
+\if :should_apply
+\i :migration_file
+INSERT INTO schema_migrations(version, checksum)
+VALUES (:version, :'checksum');
+\echo Applied migration :version
+\else
+\echo Already applied migration :version
+\endif
+COMMIT;

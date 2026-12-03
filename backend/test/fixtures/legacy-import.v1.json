@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "source": "synthetic-firebase",
+  "manifestId": "n06-fixture-v1",
+  "checksumSha256": "97df1eeebdb4baca32f84b5691bd743a72ab554fd5ae0ad1c71ff4833d493674",
+  "records": {
+    "accounts": [
+      { "uid": "guest/À:1", "kind": "guest", "email": null, "myName": "Khách" },
+      { "uid": "user:β/2", "kind": "registered", "email": "legacy@example.test", "myName": "Người dùng" }
+    ],
+    "groups": [
+      {
+        "id": "group/Phú Quốc:１",
+        "name": "Đi biển",
+        "icon": "🏖️",
+        "creatorUid": "guest/À:1",
+        "accountingRevision": "3",
+        "slotNo": 0,
+        "identities": [
+          { "id": "member/À", "name": "Khách", "accountUid": "guest/À:1", "active": true },
+          { "id": "member:β", "name": "Bạn", "accountUid": "user:β/2", "active": true },
+          { "id": "removed member/旧", "name": "Bạn", "accountUid": null, "active": false }
+        ],
+        "memberships": [
+          { "uid": "guest/À:1", "source": "creator", "memberId": "member/À" },
+          { "uid": "user:β/2", "source": "invite", "memberId": "member:β" }
+        ],
+        "expenses": [
+          {
+            "id": "expense/１", "title": "Bữa tối", "amount": "9007199254740993",
+            "payer": "member/À", "participants": [
+              { "memberId": "member/À", "included": true, "owed": "4503599627370496" },
+              { "memberId": "member:β", "included": true, "owed": "4503599627370497" }
+            ]
+          }
+        ],
+        "settlements": [
+          { "id": "paid/β", "from": "member:β", "to": "member/À", "amount": "4503599627370496", "status": "paid", "createdAt": "2026-10-20T10:00:00.000Z", "paidAt": "2026-10-20T11:00:00.000Z", "fromName": "Bạn", "toName": "Khách" },
+          { "id": "paid/removed→A", "from": "removed member/旧", "to": "member/À", "amount": "1", "status": "paid", "createdAt": "2026-10-20T10:00:00.000Z", "paidAt": "2026-10-20T11:00:00.000Z", "fromName": "Bạn", "toName": "Khách" },
+          { "id": "paid/A→removed", "from": "member/À", "to": "removed member/旧", "amount": "1", "status": "paid", "createdAt": "2026-10-20T10:00:00.000Z", "paidAt": "2026-10-20T11:00:00.000Z", "fromName": "Khách", "toName": "Bạn" },
+          { "id": "pending/β→A", "from": "member:β", "to": "member/À", "amount": "1", "status": "pending", "createdAt": "2026-10-20T12:00:00.000Z", "paidAt": null, "fromName": null, "toName": null }
+        ],
+        "invites": [
+          { "token": "ABCDEFGH", "createdAt": "2026-10-20T10:00:00.000Z", "expiresAt": "2026-10-21T10:00:00.000Z", "revokedAt": "2026-10-20T12:00:00.000Z" }
+        ]
+      }
+    ]
+  }
+}

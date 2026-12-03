@@ -1,0 +1,19 @@
+{
+  "formatVersion": 1,
+  "description": "Checksums recorded before N-00 Dart backend removal. SQL, Compose and migration runner must remain byte-identical.",
+  "assets": {
+    "migrations/001_initial_schema.sql": "1a3ed0053e08076380f7332e2450b6da536c47475856a09e24ebb8bebed5e1f5",
+    "migrations/002_cross_document_guards.sql": "a79f81c635309550375fe135b9f3aef2ffecc5b8071188f665f372f6588b19a4",
+    "migrations/003_auth_rate_limits.sql": "ab02600d880d17834ff43c14513bfe09bc5f49307e69168b12dad22a13ca04fd",
+    "tool/migrate.sh": "ca972d926a95887464bc32cdbe5c692a669e262b7c6c7f16484b010bdd987747",
+    "tool/migrate_one.psql": "a12d0eb697c2c7a877af41f52be4a50cbe68ff76079c591495a4b50ac365701f",
+    "tool/setup_test_runtime_role.sql": "3957c1e3177203dd1d4562fa9437a2c866eb65fa7890e88ed1f11bf8dd7ecc4c",
+    "compose.test.yaml": "6c068a7a125f456305297b5a88d80e5dbe0cd534df60dd2f2aa29d044cd8cfe7",
+    "test/migration_failure.sql": "0047807091faf54bd0a5960c43cdb1610be327da3ca2ba35c28e418f6df19794",
+    "test/migration_failure_assert.sql": "aff79a98b2696e16cbaa2ce939613e8e62064ac02c2b9d63f76c39921a1b46b6",
+    "test/quota_concurrency_assert.sql": "95e6c0f1696f21b15c8bd26948a4c0371e446b2c87e7125ce0f3ffd137aa7555",
+    "test/quota_concurrency_attempt.sql": "0fda99e9f5f21f3235ff21d3c70f1633277a98202463735c1fd248cfbe64a287",
+    "test/quota_concurrency_setup.sql": "dba4f9e16ffc8ae8bbe26750839e9a3bcafb6f4a1a87c06d038ffad7c4a0b529",
+    "test/schema_integration.sql": "90bf0d06179797074349297432cccacaaaa9f5f27bada4e49e6737cdbcde98f3"
+  }
+}

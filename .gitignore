@@ -1,0 +1,8 @@
+backend/node_modules/
+backend/dist/
+backend/coverage/
+backend/.env
+backend/.env.local
+backend/.env.google.local
+backend/.local-tls/
+.DS_Store
