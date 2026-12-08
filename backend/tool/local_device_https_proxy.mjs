@@ -4,25 +4,18 @@ import http from 'node:http';
 import { pipeline } from 'node:stream';
 
 const host = process.env.TRIPI_DEVICE_LAN_IP;
-const allowedClient = process.env.TRIPI_DEVICE_ALLOWED_CLIENT_IP;
 const keyPath = process.env.TRIPI_DEVICE_TLS_KEY;
 const certPath = process.env.TRIPI_DEVICE_TLS_CERT;
 const port = 18443;
-if (!host || !keyPath || !certPath || !allowedClient ||
-    !/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(allowedClient) ||
+if (!host || !keyPath || !certPath ||
     !/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(host)) {
-  throw new Error('Private LAN IP, allowed client IP and local TLS files are required');
+  throw new Error('Private LAN IP and local TLS files are required');
 }
 
 const server = https.createServer({
   key: readFileSync(keyPath),
   cert: readFileSync(certPath),
 }, (request, response) => {
-  if (request.socket.remoteAddress !== allowedClient) {
-    response.writeHead(403);
-    response.end();
-    return;
-  }
   // Deliberately omit URLs, headers and bodies: invite codes and credentials
   // may appear there. Status-only diagnostics distinguish LAN/TLS/API failures.
   const upstream = http.request({

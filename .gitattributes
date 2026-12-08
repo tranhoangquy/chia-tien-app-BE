@@ -1,6 +1,0 @@
-backend/migrations/*.sql text eol=lf
-backend/tool/*.sh text eol=lf
-backend/tool/*.psql text eol=lf
-backend/tool/*.sql text eol=lf
-backend/test/*.sql text eol=lf
-backend/compose.test.yaml text eol=lf
