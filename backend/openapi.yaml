@@ -1033,12 +1033,15 @@ components:
       additionalProperties: false
     Account:
       type: object
-      required: [uid, kind]
+      required: [uid, kind, hasPassword]
       properties:
         uid: {type: string}
         kind: {type: string, enum: [guest, registered]}
         email: {type: [string, 'null']}
         myName: {type: [string, 'null']}
+        hasPassword:
+          type: boolean
+          description: Whether the authenticated account has a password credential; never includes the hash.
       additionalProperties: false
     SessionTokens:
       type: object

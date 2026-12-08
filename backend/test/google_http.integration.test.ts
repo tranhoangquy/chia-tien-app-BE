@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { readConfig } from '../src/config.js';
 import { createPool } from '../src/database.js';
 import { buildApp } from '../src/http.js';
-import { createSession, hashToken, makeToken } from '../src/security.js';
+import { createSession, hashPassword, hashToken, makeToken } from '../src/security.js';
 
 const config = readConfig();
 const db = createPool(config);
@@ -100,9 +100,28 @@ test('Google OIDC HTTP: new signed sub creates one account; replay and invalid t
     const complete = await app.inject({ method: 'POST', url: '/v1/auth/google/complete',
       headers: source.headers, payload: { ...issued, idToken: signed } });
     assert.equal(complete.statusCode, 200, complete.body);
-    const targetUid = complete.json<{ account: { uid: string } }>().account.uid;
+    const googleAccount = complete.json<{ account: { uid: string; hasPassword: boolean };
+      session: { accessToken: string } }>();
+    const targetUid = googleAccount.account.uid;
     try {
       assert.notEqual(targetUid, source.uid);
+      assert.equal(googleAccount.account.hasPassword, false);
+      assert.equal('passwordHash' in googleAccount.account, false);
+      assert.equal('password' in googleAccount.account, false);
+      const googleMe = await app.inject({ method: 'GET', url: '/v1/me',
+        headers: { authorization: `Bearer ${googleAccount.session.accessToken}` } });
+      assert.equal(googleMe.statusCode, 200, googleMe.body);
+      assert.equal(googleMe.json<{ hasPassword: boolean }>().hasPassword, false);
+      const passwordAttempt = await app.inject({ method: 'PUT', url: '/v1/auth/password',
+        headers: { authorization: `Bearer ${googleAccount.session.accessToken}` },
+        payload: { currentPassword: 'Not a password 123!',
+          newPassword: 'New password 456!' } });
+      assert.equal(passwordAttempt.statusCode, 401, passwordAttempt.body);
+      assert.equal(passwordAttempt.json<{ code: string }>().code, 'invalid_credentials');
+      const passwordRows = await db.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM account_credentials
+          WHERE account_uid=$1 AND provider='password'`, [targetUid]);
+      assert.equal(passwordRows.rows[0]?.count, 0);
       const mapped = await db.query<{ account_uid: string }>(
         "SELECT account_uid FROM account_credentials WHERE provider='google' AND provider_subject=$1",
         [subject]);
@@ -149,6 +168,8 @@ test('Google OIDC HTTP: linking needs target session and never steals another su
   const otherEmail = `${otherUid}@example.test`;
   await db.query("INSERT INTO accounts(uid,kind,email,email_key) VALUES ($1,'registered',$2,$2)",
     [ownerUid, ownerEmail]);
+  await db.query(`INSERT INTO account_credentials(account_uid,provider,password_hash)
+    VALUES ($1,'password',$2)`, [ownerUid, await hashPassword('Owner password 123!')]);
   await db.query("INSERT INTO accounts(uid,kind,email,email_key) VALUES ($1,'registered',$2,$2)",
     [otherUid, otherEmail]);
   const ownerClient = await db.connect();
@@ -169,6 +190,9 @@ test('Google OIDC HTTP: linking needs target session and never steals another su
       "SELECT account_uid FROM account_credentials WHERE provider='google' AND provider_subject=$1",
       [subject]);
     assert.equal(mapped.rows[0]?.account_uid, ownerUid);
+    const ownerMe = await app.inject({ method: 'GET', url: '/v1/me', headers: ownerHeaders });
+    assert.equal(ownerMe.statusCode, 200, ownerMe.body);
+    assert.equal(ownerMe.json<{ hasPassword: boolean }>().hasPassword, true);
     const second = await challenge(otherHeaders);
     const denied = await app.inject({ method: 'POST', url: '/v1/auth/google/link/complete',
       headers: otherHeaders, payload: { ...second, idToken: idToken(second.nonce, subject, otherEmail) } });
@@ -194,6 +218,8 @@ test('Google OIDC HTTP: linked sub logs into same UID; Guest business data canno
     [ownerUid, email]);
   await db.query(`INSERT INTO account_credentials(account_uid,provider,provider_subject)
     VALUES ($1,'google',$2)`, [ownerUid, subject]);
+  await db.query(`INSERT INTO account_credentials(account_uid,provider,password_hash)
+    VALUES ($1,'password',$2)`, [ownerUid, await hashPassword('Linked password 123!')]);
   const cleanGuest = await guest();
   const dataGuest = await guest();
   let groupId: string | undefined;
@@ -203,7 +229,9 @@ test('Google OIDC HTTP: linked sub logs into same UID; Guest business data canno
       headers: cleanGuest.headers, payload: { ...cleanChallenge,
         idToken: idToken(cleanChallenge.nonce, subject, email) } });
     assert.equal(login.statusCode, 200, login.body);
-    assert.equal(login.json<{ account: { uid: string } }>().account.uid, ownerUid);
+    const linkedAccount = login.json<{ account: { uid: string; hasPassword: boolean } }>().account;
+    assert.equal(linkedAccount.uid, ownerUid);
+    assert.equal(linkedAccount.hasPassword, true);
     const created = await app.inject({ method: 'POST', url: '/v1/groups',
       headers: { ...dataGuest.headers, 'idempotency-key': randomUUID() },
       payload: { name: 'OIDC transfer guard', icon: '', firstMemberName: 'Guest' } });
@@ -297,6 +325,8 @@ test('Google trusted transfer uses shared mutation and fresh Google recovery pro
     const moved = await app.inject({ method: 'POST', url: '/v1/auth/google/transfer',
       headers: source.headers, payload: { ...proof, transferKey: key, idToken: signed } });
     assert.equal(moved.statusCode, 200, moved.body);
+    assert.equal(moved.json<{ account: { uid: string; hasPassword: boolean } }>().account
+      .hasPassword, false);
     assert.equal(moved.json<{ account: { uid: string } }>().account.uid, targetUid);
     assert.equal((await app.inject({ method: 'GET', url: '/v1/me', headers: source.headers })).statusCode, 401);
     assert.equal((await app.inject({ method: 'POST', url: '/v1/auth/google/transfer',
@@ -322,6 +352,7 @@ test('Google trusted transfer uses shared mutation and fresh Google recovery pro
       payload: { sourceUid: source.uid, transferKey: key, ...recovery,
         idToken: idToken(recovery.nonce, subject, email) } });
     assert.equal(recovered.statusCode, 200, recovered.body);
+    assert.equal(recovered.json<{ account: { hasPassword: boolean } }>().account.hasPassword, false);
     assert.equal(recovered.json<{ account: { uid: string } }>().account.uid, targetUid);
     assert.equal((await app.inject({ method: 'POST', url: '/v1/auth/google/transfer/recover',
       payload: { sourceUid: source.uid, transferKey: key, ...recovery,

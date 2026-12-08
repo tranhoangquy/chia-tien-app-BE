@@ -94,6 +94,7 @@ test('N-06 trusted transfer: no overlap preserves IDs/PAID, releases slots, reco
     assert.equal(moved.body.includes(password), false, 'target password must never be echoed');
     assert.equal(moved.json<{ account: { uid: string }; transferredGroupCount: number }>().account.uid,
       target.account.uid);
+    assert.equal(moved.json<{ account: { hasPassword: boolean } }>().account.hasPassword, true);
     assert.equal(moved.json<{ transferredGroupCount: number }>().transferredGroupCount, 2);
     const oldAccess = await app.inject({ method: 'GET', url: `/v1/groups/${owned.id}`,
       headers: auth(source.session.accessToken) });
@@ -103,6 +104,7 @@ test('N-06 trusted transfer: no overlap preserves IDs/PAID, releases slots, reco
       payload: { email: targetEmail, password, sourceUid: source.account.uid, transferKey: key } });
     assert.equal(recovered.statusCode, 200, recovered.body);
     assert.equal(recovered.json<{ account: { uid: string } }>().account.uid, target.account.uid);
+    assert.equal(recovered.json<{ account: { hasPassword: boolean } }>().account.hasPassword, true);
     const replayRecovery = await app.inject({ method: 'POST', url: '/v1/auth/transfer/recover',
       payload: { email: targetEmail, password, sourceUid: source.account.uid, transferKey: key } });
     assert.equal(replayRecovery.statusCode, 200, replayRecovery.body);

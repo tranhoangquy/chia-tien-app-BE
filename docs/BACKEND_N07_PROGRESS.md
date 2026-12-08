@@ -1,5 +1,60 @@
 # N-07 controlled test progress — 2026-10-27
 
+## Current Status — 2026-12-08 (authoritative)
+
+| Area | Latest source evidence | Remaining acceptance gate |
+| --- | --- | --- |
+| `hasPassword` Account projection | `publicAccount` derives the boolean from the password-provider credential; Guest returns `false`, registration `true`; OpenAPI requires the boolean. TypeScript typecheck PASS on the current source. | New PostgreSQL HTTP assertions for Guest, password, Google-only, mixed-provider, `GET/PATCH /v1/me`, login, transfer/recovery and direct password authorization have not run because Node 24/Docker test runtime is unavailable. |
+| Backend regression | Current `npm run test:unit` built the source and passed 28/28, including 21 fixture consistency vectors, under installed Node 20.17.0. Older 131/131 and 132/132 runs predate this source. | Full Node 24/PostgreSQL 18 suite on final source is not verified. Do not count historical integration results as current PASS. |
+| Local runtime | Docker Desktop process is running, but `docker info` cannot connect to `unix:///Users/quyth/.docker/run/docker.sock`. Local installed NVM runtimes are v16/v18/v20/v22, not v24. A shared PostgreSQL 18.4 server responds on loopback; it was not modified. | Restore Docker Engine access to the existing test Compose image or provide an approved Node 24 + isolated PostgreSQL test runtime. No image/package download, Docker reset, shared DB mutation or credential change was attempted. |
+| Security | Static review finds authenticated account projection and a direct password route that requires the current password; no credential material is serialized by `publicAccount`. Regression assertions were added. | Direct HTTP IDOR, rate limit, session, transfer, CAS, SSE and log-capture matrix on current source is unverified; P0/P1 absence is not certified. |
+| Flutter integration | Current FE targeted identity/feedback 70/70 PASS and analyze PASS; 539/539 full Flutter was the preceding source checkpoint. | Current-source full fixture-backed Flutter suite and native UAT are not verified; FE workspace host has 466 MiB free. |
+
+### `hasPassword` verification matrix
+
+| Case | Source / test assertion | Current result |
+| --- | --- | --- |
+| Guest | Guest bootstrap projects `false`; `http.integration.test.ts` asserts response | Typecheck PASS; PostgreSQL test pending |
+| Password-only | Register and login project `true`; `http.integration.test.ts` asserts login and `PATCH /v1/me` | Typecheck PASS; PostgreSQL test pending |
+| Google-only | `publicAccount` credential query returns `false`; `google_http.integration.test.ts` asserts login, transfer and recovery | Typecheck PASS; PostgreSQL test pending |
+| Google + password | Google-link fixture now has a password-provider row; same test asserts `true` on linked account login | Typecheck PASS; PostgreSQL test pending |
+| `GET/PATCH /v1/me` and account switch | Both endpoints use `publicAccount`; Flutter model rejects missing/non-boolean values and new Guest state clears the old flag | FE targeted PASS; BE HTTP pending |
+| No credential disclosure or default password | Projection includes only boolean; Google-only direct `PUT /v1/auth/password` test expects 401 `invalid_credentials` and unchanged credential rows | Source-reviewed/test added; BE HTTP pending |
+
+No password was added to Google-only accounts. `hasPassword` is capability metadata, not a password value. Existing identity and accounting rules remain unchanged.
+At handoff, `git diff --check` passes in both FE and BE repositories; FE
+`flutter analyze` passes. The new PostgreSQL HTTP assertions are compiled but
+not runtime-verified.
+
+### Current impact and rollback
+
+The approved source/contract change is limited to `backend/src/http.ts` and
+`backend/openapi.yaml`; this closure adds assertions in
+`backend/test/google_http.integration.test.ts`,
+`backend/test/http.integration.test.ts`, and
+`backend/test/transfer.integration.test.ts`. Review and reverse only these
+specific hunks if rollback is required; both repositories contain unrelated
+user-owned dirty changes. No migration, accounting rule, deployment, commit or
+push occurred. The FE report has the Phase 7–8 route/feedback matrix and
+severity reassessment; those are source/widget findings, not BE runtime proof.
+
+## Historical checkpoint — 2026-12-08 password capability projection
+
+The `Account` response now includes `hasPassword: boolean` on Guest bootstrap,
+registration, login, Google login, trusted transfer/recovery, and `GET/PATCH
+/v1/me`. The value is derived from the authenticated account's
+`account_credentials` password-provider row; neither a default password nor
+the password hash is returned. The Node Flutter profile uses this field to
+show “Đổi mật khẩu” only when a password credential exists. OpenAPI and
+PostgreSQL HTTP integration assertions were updated for Guest, password and
+Google-only cases. This is an additive projection only; no migration or auth
+mutation changed.
+
+Verification at that checkpoint: TypeScript typecheck PASS; offline unit/golden suite
+28/28 PASS using the installed Node 20 runtime (not a Node 24 acceptance run).
+PostgreSQL integration for this new projection remains unverified in this
+environment because Node 24 and an isolated test database are unavailable.
+
 ## 2026-11-23 — Node Home projection for restored Flutter UI
 
 `GET /v1/home` now returns `expenseCount`, per-group `lastExpenseTitle`,

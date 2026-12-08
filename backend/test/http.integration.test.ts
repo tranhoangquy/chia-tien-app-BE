@@ -10,7 +10,8 @@ import { buildApp } from '../src/http.js';
 import { hashToken } from '../src/security.js';
 import { registerGuestFixture, registrationTestMailKey } from './support/register_fixture.js';
 
-type Account = { uid: string; kind: string; email: string | null; myName: string | null };
+type Account = { uid: string; kind: string; email: string | null; myName: string | null;
+  hasPassword: boolean };
 type Tokens = { accessToken: string; refreshToken: string; expiresAt: string };
 type AuthResult = { account: Account; session: Tokens };
 const config = readConfig();
@@ -32,6 +33,7 @@ async function guest(remoteAddress = defaultGuestIp): Promise<AuthResult> {
   const result = response.json<AuthResult>();
   createdAccounts.add(result.account.uid);
   assert.equal(result.account.kind, 'guest');
+  assert.equal(result.account.hasPassword, false);
   assert.equal(result.session.accessToken.length >= 40, true);
   return result;
 }
@@ -118,12 +120,16 @@ test('N-01 HTTP auth, PostgreSQL and security integration', async (suite) => {
         payload: { myName: '  Guest Test  ' } });
       assert.equal(patch.statusCode, 200);
       assert.equal(patch.json<Account>().myName, 'Guest Test');
+      assert.equal(patch.json<Account>().hasPassword, false);
       const register = await registerGuestFixture(app, db, registrationTestMailKey,
         first.session.accessToken, { email, password, myName: 'Registered Test' });
       assert.equal(register.statusCode, 200, register.body);
       const registered = register.json<AuthResult>();
       assert.equal(registered.account.uid, first.account.uid);
       assert.equal(registered.account.kind, 'registered');
+      assert.equal(registered.account.hasPassword, true);
+      assert.equal('passwordHash' in registered.account, false);
+      assert.equal('password' in registered.account, false);
       const credential = await db.query<{ password_hash: string }>(
         `SELECT password_hash FROM account_credentials WHERE account_uid=$1 AND provider='password'`,
         [first.account.uid],
@@ -134,6 +140,11 @@ test('N-01 HTTP auth, PostgreSQL and security integration', async (suite) => {
         401, 'unauthorized');
       const me = await app.inject({ method: 'GET', url: '/v1/me', headers: bearer(registered.session.accessToken) });
       assert.equal(me.json<Account>().myName, 'Registered Test');
+      assert.equal(me.json<Account>().hasPassword, true);
+      const registeredPatch = await app.inject({ method: 'PATCH', url: '/v1/me',
+        headers: bearer(registered.session.accessToken), payload: { myName: 'Registered Test' } });
+      assert.equal(registeredPatch.statusCode, 200, registeredPatch.body);
+      assert.equal(registeredPatch.json<Account>().hasPassword, true);
       const second = await guest();
       const duplicate = await app.inject({ method: 'POST', url: '/v1/auth/register',
         headers: bearer(second.session.accessToken), payload: { email: email.toUpperCase(), password, myName: 'Second' } });
@@ -154,6 +165,7 @@ test('N-01 HTTP auth, PostgreSQL and security integration', async (suite) => {
         headers: bearer(source.session.accessToken), payload: { email, password } });
       assert.equal(login.statusCode, 200, login.body);
       assert.notEqual(login.json<AuthResult>().account.uid, source.account.uid);
+      assert.equal(login.json<AuthResult>().account.hasPassword, true);
       expectError(await app.inject({ method: 'GET', url: '/v1/me',
         headers: bearer(source.session.accessToken) }), 401, 'unauthorized');
     });

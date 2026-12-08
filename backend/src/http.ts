@@ -122,8 +122,13 @@ async function assertSessionAlive(client: PoolClient, actor: Actor): Promise<voi
   if (result.rowCount !== 1) throw new ApiFailure(401, 'unauthorized', 'Phiên đăng nhập không hợp lệ.');
 }
 
-function publicAccount(row: { uid: string; kind: string; email: string | null; profile_name: string | null }) {
-  return { uid: row.uid, kind: row.kind, email: row.email, myName: row.profile_name };
+async function publicAccount(db: Database | PoolClient,
+  row: { uid: string; kind: string; email: string | null; profile_name: string | null }) {
+  const credential = await db.query<{ has_password: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM account_credentials
+      WHERE account_uid=$1 AND provider='password') AS has_password`, [row.uid]);
+  return { uid: row.uid, kind: row.kind, email: row.email, myName: row.profile_name,
+    hasPassword: credential.rows[0]?.has_password === true };
 }
 
 function transferKeyHash(value: string): Buffer {
@@ -194,7 +199,7 @@ async function executeTrustedTransfer(client: PoolClient, source: Actor,
   }
   await client.query('UPDATE sessions SET revoked_at=now() WHERE account_uid=$1 AND revoked_at IS NULL',
     [source.uid]);
-  return { account: publicAccount(target), session: await createSession(client, target.uid),
+  return { account: await publicAccount(client, target), session: await createSession(client, target.uid),
     transferredGroupCount: sourceGroups.length };
 }
 
@@ -205,7 +210,7 @@ async function recoverTrustedTransfer(client: PoolClient, sourceUid: string,
      WHERE source_uid=$1 AND target_uid=$2 AND status='completed' AND attempt_key_hash=$3`,
     [sourceUid, target.uid, attemptHash]);
   if (!result.rows[0]) throw new ApiFailure(404, 'transfer_not_found', 'Không tìm thấy yêu cầu chuyển.');
-  return { account: publicAccount(target), session: await createSession(client, target.uid),
+  return { account: await publicAccount(client, target), session: await createSession(client, target.uid),
     transferredGroupCount: result.rows[0].group_count };
 }
 
@@ -344,7 +349,8 @@ export function buildApp(config: AppConfig, db: Database, legacyMailKey?: Buffer
     const result = await transaction(db, async (client) => {
       const uid = makeUid();
       await client.query('INSERT INTO accounts (uid,kind) VALUES ($1,$2)', [uid, 'guest']);
-      return { account: { uid, kind: 'guest', email: null, myName: null }, session: await createSession(client, uid) };
+      return { account: { uid, kind: 'guest', email: null, myName: null, hasPassword: false },
+        session: await createSession(client, uid) };
     });
     return reply.code(201).send(result);
   });
@@ -442,7 +448,8 @@ export function buildApp(config: AppConfig, db: Database, legacyMailKey?: Buffer
         WHERE email_key=$1 AND account_uid=$2 AND status='pending'`, [row.email_key, actor.uid]);
       await client.query('DELETE FROM pending_email_registrations WHERE account_uid=$1', [actor.uid]);
       await client.query('UPDATE sessions SET revoked_at=now() WHERE account_uid=$1 AND revoked_at IS NULL', [actor.uid]);
-      return { account: { uid: actor.uid, kind: 'registered', email: row.email, myName: row.profile_name },
+      return { account: { uid: actor.uid, kind: 'registered', email: row.email,
+        myName: row.profile_name, hasPassword: true },
         session: await createSession(client, actor.uid) };
     });
   });
@@ -478,7 +485,7 @@ export function buildApp(config: AppConfig, db: Database, legacyMailKey?: Buffer
       }
       const session = await createSession(client, target.uid);
       await client.query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [source.sessionId]);
-      return { account: publicAccount(target), session };
+      return { account: await publicAccount(client, target), session };
     });
   });
 
@@ -887,7 +894,7 @@ export function buildApp(config: AppConfig, db: Database, legacyMailKey?: Buffer
             [challengeId]);
           const session = await createSession(client, target.uid);
           await client.query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [source.sessionId]);
-          return { account: publicAccount(target), session };
+          return { account: await publicAccount(client, target), session };
         });
         return reply.header('Cache-Control', 'no-store').send(result);
       } catch (error) {
@@ -969,7 +976,7 @@ export function buildApp(config: AppConfig, db: Database, legacyMailKey?: Buffer
     );
     const account = result.rows[0];
     if (!account) throw new ApiFailure(401, 'unauthorized', 'Phiên đăng nhập không hợp lệ.');
-    return publicAccount(account);
+    return publicAccount(db, account);
   });
   app.patch('/v1/me', { schema: { body: {
     type: 'object', required: ['myName'], additionalProperties: false,
@@ -985,7 +992,7 @@ export function buildApp(config: AppConfig, db: Database, legacyMailKey?: Buffer
       );
       const account = result.rows[0];
       if (!account) throw new ApiFailure(401, 'unauthorized', 'Phiên đăng nhập không hợp lệ.');
-      return publicAccount(account);
+      return publicAccount(client, account);
     });
   });
 
